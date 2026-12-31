@@ -10,7 +10,7 @@ import {
   filters,
 } from 'fabric';
 import { CANVAS_PRESETS, FONT_FAMILIES, type CanvasPreset } from './constants/editorData';
-import { TopBar } from './components/TopBar';
+import { TopBar, type SaveStatus } from './components/TopBar';
 import { LeftSidebar, type SidebarTab } from './components/LeftSidebar';
 import { RightInspector } from './components/RightInspector';
 import {
@@ -29,6 +29,17 @@ import {
 // Patch IText hiddenTextarea globally once so double-clicking never scrolls or jumps the UI
 patchFabricTextEditing();
 
+interface CloudDesignResponse {
+  exists: boolean;
+  data: {
+    preset: CanvasPreset;
+    bgColor: string;
+    canvas: Record<string, unknown>;
+    updatedAt: string;
+  } | null;
+  error?: string;
+}
+
 export function App() {
   const canvasElRef = useRef<HTMLCanvasElement | null>(null);
   const fabricRef = useRef<Canvas | null>(null);
@@ -44,11 +55,23 @@ export function App() {
   const [selectedObject, setSelectedObject] = useState<FabricObject | null>(null);
   const [layers, setLayers] = useState<FabricObject[]>([]);
   const [bgColor, setBgColor] = useState<string>('#FFFFFF');
+  const bgColorRef = useRef<string>('#FFFFFF');
   const [isDrawing, setIsDrawing] = useState<boolean>(false);
   const [brushColor, setBrushColor] = useState<string>('#0F5C6E');
   const [brushWidth, setBrushWidth] = useState<number>(8);
   const [loadingFont, setLoadingFont] = useState<string | null>(null);
   const [tick, setTick] = useState<number>(0);
+
+  // Cloud save/sync state
+  const [saveStatus, setSaveStatus] = useState<SaveStatus>('idle');
+  const [hasUnsavedChanges, setHasUnsavedChanges] = useState<boolean>(false);
+  const [lastSavedAt, setLastSavedAt] = useState<string | null>(null);
+  const [isLoadingCloud, setIsLoadingCloud] = useState<boolean>(false);
+  const [toast, setToast] = useState<{ text: string; tone: 'success' | 'error' | 'info' } | null>(
+    null
+  );
+  const toastTimerRef = useRef<number | null>(null);
+  const initializedRef = useRef<boolean>(false);
 
   // Undo/Redo history
   const historyRef = useRef<string[]>([]);
@@ -56,6 +79,15 @@ export function App() {
   const isRestoringRef = useRef<boolean>(false);
   const [canUndo, setCanUndo] = useState<boolean>(false);
   const [canRedo, setCanRedo] = useState<boolean>(false);
+
+  const showToast = useCallback(
+    (text: string, tone: 'success' | 'error' | 'info' = 'info', duration = 4000) => {
+      setToast({ text, tone });
+      if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+      toastTimerRef.current = window.setTimeout(() => setToast(null), duration);
+    },
+    []
+  );
 
   const applyNativeZoom = useCallback((nextZoom: number, w: number, h: number) => {
     const c = fabricRef.current;
@@ -78,7 +110,7 @@ export function App() {
     setTick((t) => t + 1);
   }, []);
 
-  const saveHistory = useCallback(() => {
+  const saveHistory = useCallback((markDirty = true) => {
     const c = fabricRef.current;
     if (!c || isRestoringRef.current) return;
     const json = JSON.stringify(c.toObject(['name']));
@@ -90,6 +122,10 @@ export function App() {
     historyIndexRef.current = next.length - 1;
     setCanUndo(historyIndexRef.current > 0);
     setCanRedo(false);
+    if (markDirty && initializedRef.current) {
+      setHasUnsavedChanges(true);
+      setSaveStatus((prev) => (prev === 'saved' ? 'idle' : prev));
+    }
   }, []);
 
   const fitZoom = useCallback(
@@ -106,6 +142,132 @@ export function App() {
     [applyNativeZoom]
   );
 
+  // Load all fonts used by IText objects currently on the canvas
+  const loadFontsOnCanvas = useCallback(async (canvas: Canvas) => {
+    const pairs = new Map<string, string>();
+    canvas.getObjects().forEach((obj) => {
+      if (obj instanceof IText || obj.type === 'i-text') {
+        const t = obj as IText;
+        if (t.fontFamily) {
+          pairs.set(`${t.fontFamily}__${t.fontWeight || '700'}`, t.fontFamily);
+        }
+      }
+    });
+    await Promise.allSettled(
+      Array.from(pairs.entries()).map(([key, fontFamily]) => {
+        const weight = key.split('__')[1] || '700';
+        return ensureFontLoaded(fontFamily, weight);
+      })
+    );
+    refreshAllCanvasFonts(canvas);
+  }, []);
+
+  const loadFromCloud = useCallback(
+    async (canvas: Canvas, silentIfEmpty = false) => {
+      setIsLoadingCloud(true);
+      try {
+        const res = await fetch('/api/design', { cache: 'no-store' });
+        if (!res.ok) {
+          if (!silentIfEmpty) {
+            showToast('Không thể tải bản đã lưu từ máy chủ.', 'error');
+          }
+          return false;
+        }
+        const payload = (await res.json()) as CloudDesignResponse;
+        if (!payload.exists || !payload.data?.canvas) {
+          if (!silentIfEmpty) {
+            showToast('Chưa có bản chỉnh sửa nào được lưu trên máy chủ.', 'info');
+          }
+          return false;
+        }
+
+        const { preset: savedPreset, bgColor: savedBg, canvas: canvasJson, updatedAt } =
+          payload.data;
+
+        isRestoringRef.current = true;
+        const matchedPreset =
+          CANVAS_PRESETS.find((p) => p.id === savedPreset.id) || savedPreset;
+        presetRef.current = matchedPreset;
+        setPreset(matchedPreset);
+
+        bgColorRef.current = savedBg;
+        setBgColor(savedBg);
+
+        await canvas.loadFromJSON(canvasJson);
+        canvas.backgroundColor = savedBg === 'transparent' ? '' : savedBg;
+        fitZoom(matchedPreset.width, matchedPreset.height);
+        await loadFontsOnCanvas(canvas);
+        isRestoringRef.current = false;
+
+        // Reset undo stack to this freshly loaded cloud state
+        const snap = JSON.stringify(canvas.toObject(['name']));
+        historyRef.current = [snap];
+        historyIndexRef.current = 0;
+        setCanUndo(false);
+        setCanRedo(false);
+        setSelectedObject(null);
+        setLastSavedAt(updatedAt);
+        setHasUnsavedChanges(false);
+        setSaveStatus('idle');
+        syncLayers();
+
+        showToast('Đã tải bản chỉnh sửa mới nhất từ máy chủ!', 'success', 3000);
+        return true;
+      } catch {
+        if (!silentIfEmpty) {
+          showToast('Lỗi kết nối khi tải bản chỉnh sửa từ máy chủ.', 'error');
+        }
+        return false;
+      } finally {
+        setIsLoadingCloud(false);
+      }
+    },
+    [fitZoom, loadFontsOnCanvas, showToast, syncLayers]
+  );
+
+  const handleSaveToCloud = useCallback(async () => {
+    const c = fabricRef.current;
+    if (!c) return;
+    setSaveStatus('saving');
+    try {
+      c.discardActiveObject();
+      c.requestRenderAll();
+      setSelectedObject(null);
+
+      const canvasData = c.toObject(['name']);
+      const res = await fetch('/api/design', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          preset: presetRef.current,
+          bgColor: bgColorRef.current,
+          canvas: canvasData,
+        }),
+      });
+      const json = (await res.json()) as { ok?: boolean; updatedAt?: string; error?: string };
+      if (!res.ok || !json.ok) {
+        setSaveStatus('error');
+        showToast(json.error || 'Lưu thất bại. Vui lòng thử lại.', 'error', 5000);
+        return;
+      }
+
+      setSaveStatus('saved');
+      setHasUnsavedChanges(false);
+      if (json.updatedAt) setLastSavedAt(json.updatedAt);
+      showToast(
+        'Đã lưu bản chỉnh sửa! Người dùng từ xa tải lại trang sẽ thấy thay đổi này.',
+        'success',
+        4500
+      );
+      window.setTimeout(() => {
+        setSaveStatus((cur) => (cur === 'saved' ? 'idle' : cur));
+      }, 2500);
+    } catch {
+      setSaveStatus('error');
+      showToast('Không thể kết nối máy chủ để lưu bản chỉnh sửa.', 'error', 5000);
+    }
+  }, [showToast]);
+
   // Initialize Fabric canvas
   useEffect(() => {
     if (!canvasElRef.current) return;
@@ -121,15 +283,17 @@ export function App() {
     loadKhuPho35StackedLogo(canvas, initialPreset.width, initialPreset.height);
     fitZoom(initialPreset.width, initialPreset.height);
     syncLayers();
-    saveHistory();
+    saveHistory(false);
 
-    // Ensure default Be Vietnam Pro font finishes downloading and refreshes canvas immediately
+    // Load default font AND check cloud for previously saved edits
     void (async () => {
       await ensureFontLoaded('Be Vietnam Pro', '800');
       await ensureFontLoaded('Be Vietnam Pro', '700');
-      if (fabricRef.current === canvas) {
-        refreshAllCanvasFonts(canvas);
-      }
+      if (fabricRef.current !== canvas) return;
+      refreshAllCanvasFonts(canvas);
+
+      await loadFromCloud(canvas, true);
+      initializedRef.current = true;
     })();
 
     const handleSelection = () => {
@@ -138,10 +302,11 @@ export function App() {
     };
     const handleModified = () => {
       syncLayers();
-      saveHistory();
+      saveHistory(true);
     };
     const handleTextChanged = () => {
       setTick((t) => t + 1);
+      if (initializedRef.current) setHasUnsavedChanges(true);
     };
 
     canvas.on('selection:created', handleSelection);
@@ -168,9 +333,15 @@ export function App() {
     return () => window.removeEventListener('resize', onResize);
   }, []);
 
-  // Keyboard shortcuts
+  // Keyboard shortcuts (including Ctrl+S for Save to Cloud)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+        e.preventDefault();
+        void handleSaveToCloud();
+        return;
+      }
+
       const c = fabricRef.current;
       if (!c) return;
       const active = c.getActiveObject();
@@ -203,7 +374,7 @@ export function App() {
           c.requestRenderAll();
           setSelectedObject(null);
           syncLayers();
-          saveHistory();
+          saveHistory(true);
         }
       }
     };
@@ -218,12 +389,13 @@ export function App() {
     historyIndexRef.current -= 1;
     await c.loadFromJSON(historyRef.current[historyIndexRef.current]);
     c.setZoom(zoomRef.current);
-    refreshAllCanvasFonts(c);
+    await loadFontsOnCanvas(c);
     isRestoringRef.current = false;
     setSelectedObject(null);
     syncLayers();
     setCanUndo(historyIndexRef.current > 0);
     setCanRedo(historyIndexRef.current < historyRef.current.length - 1);
+    setHasUnsavedChanges(true);
   };
 
   const handleRedo = async () => {
@@ -233,19 +405,21 @@ export function App() {
     historyIndexRef.current += 1;
     await c.loadFromJSON(historyRef.current[historyIndexRef.current]);
     c.setZoom(zoomRef.current);
-    refreshAllCanvasFonts(c);
+    await loadFontsOnCanvas(c);
     isRestoringRef.current = false;
     setSelectedObject(null);
     syncLayers();
     setCanUndo(historyIndexRef.current > 0);
     setCanRedo(historyIndexRef.current < historyRef.current.length - 1);
+    setHasUnsavedChanges(true);
   };
 
   const handleSelectPreset = (newPreset: CanvasPreset) => {
     presetRef.current = newPreset;
     setPreset(newPreset);
     fitZoom(newPreset.width, newPreset.height);
-    saveHistory();
+    setHasUnsavedChanges(true);
+    saveHistory(true);
   };
 
   const handleZoomChange = (nextZoom: number) => {
@@ -258,12 +432,15 @@ export function App() {
     const { width, height } = presetRef.current;
     if (tpl === 'stacked') {
       loadKhuPho35StackedLogo(c, width, height);
+      bgColorRef.current = '#FFFFFF';
       setBgColor('#FFFFFF');
     } else if (tpl === 'horizontal') {
       loadKhuPho35HorizontalLogo(c, width, height);
+      bgColorRef.current = '#FFFFFF';
       setBgColor('#FFFFFF');
     } else if (tpl === 'avatar') {
       loadKhuPho35AvatarOnly(c, width, height);
+      bgColorRef.current = 'transparent';
       setBgColor('transparent');
     } else if (tpl === 'original-jpg') {
       const img = await FabricImage.fromURL('/khu-pho-35-original.jpg', {
@@ -287,7 +464,7 @@ export function App() {
     await ensureFontLoaded('Be Vietnam Pro', '800');
     refreshAllCanvasFonts(c);
     syncLayers();
-    saveHistory();
+    saveHistory(true);
   };
 
   const handleAddText = async (
@@ -326,7 +503,7 @@ export function App() {
     c.requestRenderAll();
     setSelectedObject(obj);
     syncLayers();
-    saveHistory();
+    saveHistory(true);
   };
 
   const handleChangeFontFamily = async (fontFamily: string) => {
@@ -339,7 +516,7 @@ export function App() {
     await applyFontFamilyToText(c, active as IText, fontFamily);
     setLoadingFont(null);
     setTick((t) => t + 1);
-    saveHistory();
+    saveHistory(true);
   };
 
   const handleApplyOrAddFont = async (fontFamily: string) => {
@@ -380,7 +557,7 @@ export function App() {
       c.setActiveObject(img);
       c.requestRenderAll();
       syncLayers();
-      saveHistory();
+      saveHistory(true);
     };
     reader.readAsDataURL(file);
   };
@@ -417,10 +594,11 @@ export function App() {
   const handleBgColorChange = (color: string) => {
     const c = fabricRef.current;
     if (!c) return;
+    bgColorRef.current = color;
     setBgColor(color);
     c.backgroundColor = color === 'transparent' ? '' : color;
     c.requestRenderAll();
-    saveHistory();
+    saveHistory(true);
   };
 
   const handleUpdateProp = async (key: string, value: unknown) => {
@@ -438,7 +616,7 @@ export function App() {
     selectedObject.setCoords();
     c.requestRenderAll();
     setTick((t) => t + 1);
-    saveHistory();
+    saveHistory(true);
   };
 
   const handleApplyShadow = (enabled: boolean) => {
@@ -452,7 +630,7 @@ export function App() {
     );
     c.requestRenderAll();
     setTick((t) => t + 1);
-    saveHistory();
+    saveHistory(true);
   };
 
   const handleApplyImageFilter = (
@@ -484,7 +662,7 @@ export function App() {
     selectedObject.filters = filtered;
     selectedObject.applyFilters();
     c.requestRenderAll();
-    saveHistory();
+    saveHistory(true);
   };
 
   const handleDuplicate = async () => {
@@ -499,7 +677,7 @@ export function App() {
     c.setActiveObject(cloned);
     c.requestRenderAll();
     syncLayers();
-    saveHistory();
+    saveHistory(true);
   };
 
   const handleDelete = () => {
@@ -510,7 +688,7 @@ export function App() {
     c.requestRenderAll();
     setSelectedObject(null);
     syncLayers();
-    saveHistory();
+    saveHistory(true);
   };
 
   const handleCenter = (axis: 'h' | 'v') => {
@@ -525,7 +703,7 @@ export function App() {
     selectedObject.setPositionByOrigin(nextPoint, 'center', 'center');
     selectedObject.setCoords();
     c.requestRenderAll();
-    saveHistory();
+    saveHistory(true);
   };
 
   const handleReorder = (dir: 'front' | 'back') => {
@@ -535,7 +713,7 @@ export function App() {
     else c.sendObjectToBack(selectedObject);
     c.requestRenderAll();
     syncLayers();
-    saveHistory();
+    saveHistory(true);
   };
 
   const handleToggleLock = () => {
@@ -634,6 +812,14 @@ export function App() {
         onUndo={() => void handleUndo()}
         onRedo={() => void handleRedo()}
         onResetLogo={() => void handleLoadTemplate('stacked')}
+        onSaveToCloud={() => void handleSaveToCloud()}
+        onReloadFromCloud={() => {
+          if (fabricRef.current) void loadFromCloud(fabricRef.current, false);
+        }}
+        saveStatus={saveStatus}
+        hasUnsavedChanges={hasUnsavedChanges}
+        lastSavedAt={lastSavedAt}
+        isLoadingCloud={isLoadingCloud}
         onExport={handleExport}
       />
 
@@ -653,7 +839,7 @@ export function App() {
                 shape
               );
               syncLayers();
-              saveHistory();
+              saveHistory(true);
             }
           }}
           onUploadImage={handleUploadImage}
@@ -678,7 +864,7 @@ export function App() {
             else fabricRef.current.sendObjectBackwards(obj);
             fabricRef.current.requestRenderAll();
             syncLayers();
-            saveHistory();
+            saveHistory(true);
           }}
           onDeleteLayer={(obj) => {
             if (!fabricRef.current) return;
@@ -687,13 +873,14 @@ export function App() {
             fabricRef.current.requestRenderAll();
             setSelectedObject(null);
             syncLayers();
-            saveHistory();
+            saveHistory(true);
           }}
           onToggleLayerVisibility={(obj) => {
             if (!fabricRef.current) return;
             obj.set('visible', !obj.visible);
             fabricRef.current.requestRenderAll();
             syncLayers();
+            setHasUnsavedChanges(true);
           }}
           loadingFont={loadingFont}
         />
@@ -708,6 +895,21 @@ export function App() {
             backgroundSize: '24px 24px',
           }}
         >
+          {/* Toast Notification */}
+          {toast && (
+            <div
+              className={`fixed top-16 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-xl text-xs font-semibold shadow-2xl border backdrop-blur-md transition ${
+                toast.tone === 'success'
+                  ? 'bg-emerald-950/90 border-emerald-500/50 text-emerald-200'
+                  : toast.tone === 'error'
+                  ? 'bg-rose-950/90 border-rose-500/50 text-rose-200'
+                  : 'bg-slate-900/90 border-slate-700 text-slate-200'
+              }`}
+            >
+              {toast.text}
+            </div>
+          )}
+
           <div
             className="shadow-2xl ring-1 ring-slate-700/60 shrink-0"
             style={{
