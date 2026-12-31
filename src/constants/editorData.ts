@@ -1,25 +1,72 @@
+export type FontCategory = 'Hiện đại' | 'Trang trọng' | 'Mạnh mẽ' | 'Nghệ thuật' | 'Bo tròn';
+
 export interface FontOption {
   label: string;
   value: string;
-  category: 'Hiện đại' | 'Trang trọng' | 'Nghệ thuật' | 'Mạnh mẽ';
+  category: FontCategory;
+  singleWeight?: boolean;
+  defaultWeight?: string;
 }
 
+export const FONT_CATEGORIES: ('Tất cả' | FontCategory)[] = [
+  'Tất cả',
+  'Hiện đại',
+  'Trang trọng',
+  'Mạnh mẽ',
+  'Nghệ thuật',
+  'Bo tròn',
+];
+
 export const FONT_FAMILIES: FontOption[] = [
-  { label: 'Be Vietnam Pro', value: 'Be Vietnam Pro', category: 'Hiện đại' },
-  { label: 'Montserrat', value: 'Montserrat', category: 'Hiện đại' },
-  { label: 'Inter', value: 'Inter', category: 'Hiện đại' },
-  { label: 'Nunito', value: 'Nunito', category: 'Hiện đại' },
-  { label: 'Space Grotesk', value: 'Space Grotesk', category: 'Hiện đại' },
-  { label: 'Roboto', value: 'Roboto', category: 'Hiện đại' },
-  { label: 'Playfair Display', value: 'Playfair Display', category: 'Trang trọng' },
-  { label: 'Merriweather', value: 'Merriweather', category: 'Trang trọng' },
-  { label: 'Lora', value: 'Lora', category: 'Trang trọng' },
-  { label: 'Oswald', value: 'Oswald', category: 'Mạnh mẽ' },
-  { label: 'Barlow Condensed', value: 'Barlow Condensed', category: 'Mạnh mẽ' },
-  { label: 'Anton', value: 'Anton', category: 'Mạnh mẽ' },
-  { label: 'Dancing Script', value: 'Dancing Script', category: 'Nghệ thuật' },
-  { label: 'Pacifico', value: 'Pacifico', category: 'Nghệ thuật' },
-  { label: 'Lobster', value: 'Lobster', category: 'Nghệ thuật' },
+  // Hiện đại (12 fonts)
+  { label: 'Be Vietnam Pro', value: 'Be Vietnam Pro', category: 'Hiện đại', defaultWeight: '800' },
+  { label: 'Montserrat', value: 'Montserrat', category: 'Hiện đại', defaultWeight: '800' },
+  { label: 'Inter', value: 'Inter', category: 'Hiện đại', defaultWeight: '700' },
+  { label: 'Plus Jakarta Sans', value: 'Plus Jakarta Sans', category: 'Hiện đại', defaultWeight: '700' },
+  { label: 'Lexend', value: 'Lexend', category: 'Hiện đại', defaultWeight: '700' },
+  { label: 'Nunito', value: 'Nunito', category: 'Hiện đại', defaultWeight: '800' },
+  { label: 'Quicksand', value: 'Quicksand', category: 'Hiện đại', defaultWeight: '700' },
+  { label: 'Mulish', value: 'Mulish', category: 'Hiện đại', defaultWeight: '800' },
+  { label: 'Space Grotesk', value: 'Space Grotesk', category: 'Hiện đại', defaultWeight: '700' },
+  { label: 'Roboto', value: 'Roboto', category: 'Hiện đại', defaultWeight: '700' },
+  { label: 'Open Sans', value: 'Open Sans', category: 'Hiện đại', defaultWeight: '700' },
+  { label: 'Josefin Sans', value: 'Josefin Sans', category: 'Hiện đại', defaultWeight: '700' },
+
+  // Trang trọng / Cổ điển (8 fonts)
+  { label: 'Playfair Display', value: 'Playfair Display', category: 'Trang trọng', defaultWeight: '700' },
+  { label: 'Merriweather', value: 'Merriweather', category: 'Trang trọng', defaultWeight: '700' },
+  { label: 'Lora', value: 'Lora', category: 'Trang trọng', defaultWeight: '700' },
+  { label: 'EB Garamond', value: 'EB Garamond', category: 'Trang trọng', defaultWeight: '700' },
+  { label: 'Cormorant Garamond', value: 'Cormorant Garamond', category: 'Trang trọng', defaultWeight: '700' },
+  { label: 'Noto Serif', value: 'Noto Serif', category: 'Trang trọng', defaultWeight: '700' },
+  { label: 'Source Serif 4', value: 'Source Serif 4', category: 'Trang trọng', defaultWeight: '700' },
+  { label: 'Spectral', value: 'Spectral', category: 'Trang trọng', defaultWeight: '700' },
+
+  // Mạnh mẽ / Tiêu đề (8 fonts)
+  { label: 'Oswald', value: 'Oswald', category: 'Mạnh mẽ', defaultWeight: '700' },
+  { label: 'Barlow Condensed', value: 'Barlow Condensed', category: 'Mạnh mẽ', defaultWeight: '700' },
+  { label: 'Big Shoulders Display', value: 'Big Shoulders Display', category: 'Mạnh mẽ', defaultWeight: '800' },
+  { label: 'Saira Condensed', value: 'Saira Condensed', category: 'Mạnh mẽ', defaultWeight: '700' },
+  { label: 'Chakra Petch', value: 'Chakra Petch', category: 'Mạnh mẽ', defaultWeight: '700' },
+  { label: 'Anton', value: 'Anton', category: 'Mạnh mẽ', singleWeight: true, defaultWeight: '400' },
+  { label: 'Archivo Black', value: 'Archivo Black', category: 'Mạnh mẽ', singleWeight: true, defaultWeight: '400' },
+  { label: 'Bungee', value: 'Bungee', category: 'Mạnh mẽ', singleWeight: true, defaultWeight: '400' },
+
+  // Nghệ thuật / Viết tay (8 fonts)
+  { label: 'Dancing Script', value: 'Dancing Script', category: 'Nghệ thuật', defaultWeight: '700' },
+  { label: 'Charm', value: 'Charm', category: 'Nghệ thuật', defaultWeight: '700' },
+  { label: 'Caveat', value: 'Caveat', category: 'Nghệ thuật', defaultWeight: '700' },
+  { label: 'Pacifico', value: 'Pacifico', category: 'Nghệ thuật', singleWeight: true, defaultWeight: '400' },
+  { label: 'Lobster', value: 'Lobster', category: 'Nghệ thuật', singleWeight: true, defaultWeight: '400' },
+  { label: 'Great Vibes', value: 'Great Vibes', category: 'Nghệ thuật', singleWeight: true, defaultWeight: '400' },
+  { label: 'Pattaya', value: 'Pattaya', category: 'Nghệ thuật', singleWeight: true, defaultWeight: '400' },
+  { label: 'Patrick Hand', value: 'Patrick Hand', category: 'Nghệ thuật', singleWeight: true, defaultWeight: '400' },
+
+  // Thân thiện / Bo tròn (4 fonts)
+  { label: 'Baloo 2', value: 'Baloo 2', category: 'Bo tròn', defaultWeight: '700' },
+  { label: 'Comfortaa', value: 'Comfortaa', category: 'Bo tròn', defaultWeight: '700' },
+  { label: 'Mali', value: 'Mali', category: 'Bo tròn', defaultWeight: '700' },
+  { label: 'Itim', value: 'Itim', category: 'Bo tròn', singleWeight: true, defaultWeight: '400' },
 ];
 
 export interface CanvasPreset {

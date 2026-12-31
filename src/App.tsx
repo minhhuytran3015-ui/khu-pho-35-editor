@@ -5,10 +5,11 @@ import {
   FabricObject,
   IText,
   PencilBrush,
+  Point,
   Shadow,
   filters,
 } from 'fabric';
-import { CANVAS_PRESETS, type CanvasPreset } from './constants/editorData';
+import { CANVAS_PRESETS, FONT_FAMILIES, type CanvasPreset } from './constants/editorData';
 import { TopBar } from './components/TopBar';
 import { LeftSidebar, type SidebarTab } from './components/LeftSidebar';
 import { RightInspector } from './components/RightInspector';
@@ -18,6 +19,15 @@ import {
   loadKhuPho35HorizontalLogo,
   loadKhuPho35StackedLogo,
 } from './utils/canvasHelpers';
+import {
+  applyFontFamilyToText,
+  ensureFontLoaded,
+  patchFabricTextEditing,
+  refreshAllCanvasFonts,
+} from './utils/fabricSetup';
+
+// Patch IText hiddenTextarea globally once so double-clicking never scrolls or jumps the UI
+patchFabricTextEditing();
 
 export function App() {
   const canvasElRef = useRef<HTMLCanvasElement | null>(null);
@@ -25,7 +35,11 @@ export function App() {
   const containerRef = useRef<HTMLDivElement | null>(null);
 
   const [preset, setPreset] = useState<CanvasPreset>(CANVAS_PRESETS[0]);
+  const presetRef = useRef<CanvasPreset>(CANVAS_PRESETS[0]);
+
   const [zoom, setZoom] = useState<number>(0.55);
+  const zoomRef = useRef<number>(0.55);
+
   const [activeTab, setActiveTab] = useState<SidebarTab>('templates');
   const [selectedObject, setSelectedObject] = useState<FabricObject | null>(null);
   const [layers, setLayers] = useState<FabricObject[]>([]);
@@ -33,6 +47,7 @@ export function App() {
   const [isDrawing, setIsDrawing] = useState<boolean>(false);
   const [brushColor, setBrushColor] = useState<string>('#0F5C6E');
   const [brushWidth, setBrushWidth] = useState<number>(8);
+  const [loadingFont, setLoadingFont] = useState<string | null>(null);
   const [tick, setTick] = useState<number>(0);
 
   // Undo/Redo history
@@ -41,6 +56,20 @@ export function App() {
   const isRestoringRef = useRef<boolean>(false);
   const [canUndo, setCanUndo] = useState<boolean>(false);
   const [canRedo, setCanRedo] = useState<boolean>(false);
+
+  const applyNativeZoom = useCallback((nextZoom: number, w: number, h: number) => {
+    const c = fabricRef.current;
+    zoomRef.current = nextZoom;
+    setZoom(nextZoom);
+    if (!c) return;
+    c.setDimensions({
+      width: Math.round(w * nextZoom),
+      height: Math.round(h * nextZoom),
+    });
+    c.setZoom(nextZoom);
+    c.calcOffset();
+    c.requestRenderAll();
+  }, []);
 
   const syncLayers = useCallback(() => {
     const c = fabricRef.current;
@@ -52,7 +81,7 @@ export function App() {
   const saveHistory = useCallback(() => {
     const c = fabricRef.current;
     if (!c || isRestoringRef.current) return;
-    const json = JSON.stringify(c.toJSON());
+    const json = JSON.stringify(c.toObject(['name']));
     const next = historyRef.current.slice(0, historyIndexRef.current + 1);
     if (next[next.length - 1] === json) return;
     next.push(json);
@@ -64,32 +93,44 @@ export function App() {
   }, []);
 
   const fitZoom = useCallback(
-    (w = preset.width, h = preset.height) => {
+    (w = presetRef.current.width, h = presetRef.current.height) => {
       const el = containerRef.current;
       if (!el) return;
       const pad = 72;
       const availW = Math.max(240, el.clientWidth - pad);
       const availH = Math.max(240, el.clientHeight - pad);
       const z = Math.min(availW / w, availH / h, 1);
-      setZoom(Math.max(0.15, +z.toFixed(2)));
+      const clamped = Math.max(0.15, +z.toFixed(2));
+      applyNativeZoom(clamped, w, h);
     },
-    [preset.height, preset.width]
+    [applyNativeZoom]
   );
 
   // Initialize Fabric canvas
   useEffect(() => {
     if (!canvasElRef.current) return;
+    const initialPreset = CANVAS_PRESETS[0];
     const canvas = new Canvas(canvasElRef.current, {
-      width: CANVAS_PRESETS[0].width,
-      height: CANVAS_PRESETS[0].height,
+      width: initialPreset.width,
+      height: initialPreset.height,
       backgroundColor: '#FFFFFF',
       preserveObjectStacking: true,
     });
     fabricRef.current = canvas;
 
-    loadKhuPho35StackedLogo(canvas);
+    loadKhuPho35StackedLogo(canvas, initialPreset.width, initialPreset.height);
+    fitZoom(initialPreset.width, initialPreset.height);
     syncLayers();
     saveHistory();
+
+    // Ensure default Be Vietnam Pro font finishes downloading and refreshes canvas immediately
+    void (async () => {
+      await ensureFontLoaded('Be Vietnam Pro', '800');
+      await ensureFontLoaded('Be Vietnam Pro', '700');
+      if (fabricRef.current === canvas) {
+        refreshAllCanvasFonts(canvas);
+      }
+    })();
 
     const handleSelection = () => {
       setSelectedObject(canvas.getActiveObject() || null);
@@ -99,6 +140,9 @@ export function App() {
       syncLayers();
       saveHistory();
     };
+    const handleTextChanged = () => {
+      setTick((t) => t + 1);
+    };
 
     canvas.on('selection:created', handleSelection);
     canvas.on('selection:updated', handleSelection);
@@ -106,14 +150,22 @@ export function App() {
     canvas.on('object:modified', handleModified);
     canvas.on('object:added', handleModified);
     canvas.on('object:removed', handleModified);
-
-    fitZoom(CANVAS_PRESETS[0].width, CANVAS_PRESETS[0].height);
+    canvas.on('text:changed', handleTextChanged);
 
     return () => {
       void canvas.dispose();
       fabricRef.current = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Re-fit on window resize cleanly
+  useEffect(() => {
+    const onResize = () => {
+      fabricRef.current?.calcOffset();
+    };
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
   }, []);
 
   // Keyboard shortcuts
@@ -125,16 +177,21 @@ export function App() {
       const isEditingText =
         active && active instanceof IText && active.isEditing;
       const targetTag = (e.target as HTMLElement)?.tagName;
-      if (isEditingText || targetTag === 'INPUT' || targetTag === 'TEXTAREA' || targetTag === 'SELECT') {
+      if (
+        isEditingText ||
+        targetTag === 'INPUT' ||
+        targetTag === 'TEXTAREA' ||
+        targetTag === 'SELECT'
+      ) {
         return;
       }
 
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
         e.preventDefault();
-        handleUndo();
+        void handleUndo();
       } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') {
         e.preventDefault();
-        handleRedo();
+        void handleRedo();
       } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'd') {
         e.preventDefault();
         void handleDuplicate();
@@ -143,7 +200,8 @@ export function App() {
           e.preventDefault();
           c.remove(active);
           c.discardActiveObject();
-          c.renderAll();
+          c.requestRenderAll();
+          setSelectedObject(null);
           syncLayers();
           saveHistory();
         }
@@ -159,7 +217,8 @@ export function App() {
     isRestoringRef.current = true;
     historyIndexRef.current -= 1;
     await c.loadFromJSON(historyRef.current[historyIndexRef.current]);
-    c.renderAll();
+    c.setZoom(zoomRef.current);
+    refreshAllCanvasFonts(c);
     isRestoringRef.current = false;
     setSelectedObject(null);
     syncLayers();
@@ -173,7 +232,8 @@ export function App() {
     isRestoringRef.current = true;
     historyIndexRef.current += 1;
     await c.loadFromJSON(historyRef.current[historyIndexRef.current]);
-    c.renderAll();
+    c.setZoom(zoomRef.current);
+    refreshAllCanvasFonts(c);
     isRestoringRef.current = false;
     setSelectedObject(null);
     syncLayers();
@@ -182,33 +242,37 @@ export function App() {
   };
 
   const handleSelectPreset = (newPreset: CanvasPreset) => {
-    const c = fabricRef.current;
-    if (!c) return;
+    presetRef.current = newPreset;
     setPreset(newPreset);
-    c.setDimensions({ width: newPreset.width, height: newPreset.height });
-    c.renderAll();
     fitZoom(newPreset.width, newPreset.height);
     saveHistory();
+  };
+
+  const handleZoomChange = (nextZoom: number) => {
+    applyNativeZoom(nextZoom, presetRef.current.width, presetRef.current.height);
   };
 
   const handleLoadTemplate = async (tpl: 'stacked' | 'horizontal' | 'avatar' | 'original-jpg') => {
     const c = fabricRef.current;
     if (!c) return;
+    const { width, height } = presetRef.current;
     if (tpl === 'stacked') {
-      loadKhuPho35StackedLogo(c);
+      loadKhuPho35StackedLogo(c, width, height);
       setBgColor('#FFFFFF');
     } else if (tpl === 'horizontal') {
-      loadKhuPho35HorizontalLogo(c);
+      loadKhuPho35HorizontalLogo(c, width, height);
       setBgColor('#FFFFFF');
     } else if (tpl === 'avatar') {
-      loadKhuPho35AvatarOnly(c);
+      loadKhuPho35AvatarOnly(c, width, height);
       setBgColor('transparent');
     } else if (tpl === 'original-jpg') {
-      const img = await FabricImage.fromURL('/khu-pho-35-original.jpg', { crossOrigin: 'anonymous' });
-      const scale = Math.min((c.getWidth() * 0.9) / img.width, (c.getHeight() * 0.9) / img.height);
+      const img = await FabricImage.fromURL('/khu-pho-35-original.jpg', {
+        crossOrigin: 'anonymous',
+      });
+      const scale = Math.min((width * 0.9) / img.width, (height * 0.9) / img.height);
       img.set({
-        left: c.getWidth() / 2,
-        top: c.getHeight() / 2,
+        left: width / 2,
+        top: height / 2,
         originX: 'center',
         originY: 'center',
         scaleX: scale,
@@ -217,35 +281,80 @@ export function App() {
       img.set('name' as keyof FabricObject, 'Ảnh gốc Khu phố 35');
       c.add(img);
       c.setActiveObject(img);
-      c.renderAll();
+      c.requestRenderAll();
     }
+    c.setZoom(zoomRef.current);
+    await ensureFontLoaded('Be Vietnam Pro', '800');
+    refreshAllCanvasFonts(c);
     syncLayers();
     saveHistory();
   };
 
-  const handleAddText = (
+  const handleAddText = async (
     text: string,
     opts?: { fontSize?: number; fontWeight?: string; fontFamily?: string; fill?: string }
   ) => {
     const c = fabricRef.current;
     if (!c) return;
+    const fontFamily = opts?.fontFamily || 'Be Vietnam Pro';
+    const fontMeta = FONT_FAMILIES.find((f) => f.value === fontFamily);
+    const fontWeight = fontMeta?.singleWeight
+      ? '400'
+      : opts?.fontWeight || fontMeta?.defaultWeight || '700';
+
+    setLoadingFont(fontFamily);
+    await ensureFontLoaded(fontFamily, fontWeight);
+    setLoadingFont(null);
+
+    const { width, height } = presetRef.current;
     const obj = new IText(text, {
-      left: c.getWidth() / 2,
-      top: c.getHeight() / 2,
+      left: width / 2,
+      top: height / 2,
       originX: 'center',
       originY: 'center',
-      fontFamily: opts?.fontFamily || 'Be Vietnam Pro',
+      fontFamily,
       fontSize: opts?.fontSize || 64,
-      fontWeight: opts?.fontWeight || '700',
+      fontWeight,
       fill: opts?.fill || '#0F5C6E',
       textAlign: 'center',
     });
     obj.set('name' as keyof FabricObject, `Chữ: ${text.slice(0, 18)}`);
     c.add(obj);
     c.setActiveObject(obj);
-    c.renderAll();
+    obj.initDimensions();
+    obj.setCoords();
+    c.requestRenderAll();
+    setSelectedObject(obj);
     syncLayers();
     saveHistory();
+  };
+
+  const handleChangeFontFamily = async (fontFamily: string) => {
+    const c = fabricRef.current;
+    if (!c) return;
+    const active = c.getActiveObject();
+    if (!active || !(active instanceof IText || active.type === 'i-text')) return;
+
+    setLoadingFont(fontFamily);
+    await applyFontFamilyToText(c, active as IText, fontFamily);
+    setLoadingFont(null);
+    setTick((t) => t + 1);
+    saveHistory();
+  };
+
+  const handleApplyOrAddFont = async (fontFamily: string) => {
+    const c = fabricRef.current;
+    if (!c) return;
+    const active = c.getActiveObject();
+    if (active && (active instanceof IText || active.type === 'i-text')) {
+      await handleChangeFontFamily(fontFamily);
+    } else {
+      await handleAddText('Khu phố 35', {
+        fontFamily,
+        fontSize: 80,
+        fill: '#0F5C6E',
+      });
+    }
   };
 
   const handleUploadImage = (file: File) => {
@@ -256,10 +365,11 @@ export function App() {
       const dataUrl = ev.target?.result;
       if (typeof dataUrl !== 'string') return;
       const img = await FabricImage.fromURL(dataUrl);
-      const scale = Math.min((c.getWidth() * 0.7) / img.width, (c.getHeight() * 0.7) / img.height, 1);
+      const { width, height } = presetRef.current;
+      const scale = Math.min((width * 0.7) / img.width, (height * 0.7) / img.height, 1);
       img.set({
-        left: c.getWidth() / 2,
-        top: c.getHeight() / 2,
+        left: width / 2,
+        top: height / 2,
         originX: 'center',
         originY: 'center',
         scaleX: scale,
@@ -268,7 +378,7 @@ export function App() {
       img.set('name' as keyof FabricObject, file.name.slice(0, 24));
       c.add(img);
       c.setActiveObject(img);
-      c.renderAll();
+      c.requestRenderAll();
       syncLayers();
       saveHistory();
     };
@@ -309,16 +419,24 @@ export function App() {
     if (!c) return;
     setBgColor(color);
     c.backgroundColor = color === 'transparent' ? '' : color;
-    c.renderAll();
+    c.requestRenderAll();
     saveHistory();
   };
 
-  const handleUpdateProp = (key: string, value: unknown) => {
+  const handleUpdateProp = async (key: string, value: unknown) => {
     const c = fabricRef.current;
     if (!c || !selectedObject) return;
+    if (key === 'fontWeight' && (selectedObject instanceof IText || selectedObject.type === 'i-text')) {
+      const t = selectedObject as IText;
+      await ensureFontLoaded(t.fontFamily || 'Be Vietnam Pro', String(value));
+    }
     selectedObject.set(key as keyof FabricObject, value as never);
+    if (selectedObject instanceof IText || selectedObject.type === 'i-text') {
+      (selectedObject as IText).initDimensions();
+      selectedObject.set('dirty', true);
+    }
     selectedObject.setCoords();
-    c.renderAll();
+    c.requestRenderAll();
     setTick((t) => t + 1);
     saveHistory();
   };
@@ -332,7 +450,7 @@ export function App() {
         ? new Shadow({ color: 'rgba(0,0,0,0.28)', blur: 18, offsetX: 0, offsetY: 8 })
         : null
     );
-    c.renderAll();
+    c.requestRenderAll();
     setTick((t) => t + 1);
     saveHistory();
   };
@@ -365,7 +483,7 @@ export function App() {
 
     selectedObject.filters = filtered;
     selectedObject.applyFilters();
-    c.renderAll();
+    c.requestRenderAll();
     saveHistory();
   };
 
@@ -379,7 +497,7 @@ export function App() {
     });
     c.add(cloned);
     c.setActiveObject(cloned);
-    c.renderAll();
+    c.requestRenderAll();
     syncLayers();
     saveHistory();
   };
@@ -389,7 +507,7 @@ export function App() {
     if (!c || !selectedObject) return;
     c.remove(selectedObject);
     c.discardActiveObject();
-    c.renderAll();
+    c.requestRenderAll();
     setSelectedObject(null);
     syncLayers();
     saveHistory();
@@ -398,10 +516,15 @@ export function App() {
   const handleCenter = (axis: 'h' | 'v') => {
     const c = fabricRef.current;
     if (!c || !selectedObject) return;
-    if (axis === 'h') c.centerObjectH(selectedObject);
-    else c.centerObjectV(selectedObject);
+    const center = selectedObject.getCenterPoint();
+    const { width, height } = presetRef.current;
+    const nextPoint =
+      axis === 'h'
+        ? new Point(width / 2, center.y)
+        : new Point(center.x, height / 2);
+    selectedObject.setPositionByOrigin(nextPoint, 'center', 'center');
     selectedObject.setCoords();
-    c.renderAll();
+    c.requestRenderAll();
     saveHistory();
   };
 
@@ -410,7 +533,7 @@ export function App() {
     if (!c || !selectedObject) return;
     if (dir === 'front') c.bringObjectToFront(selectedObject);
     else c.sendObjectToBack(selectedObject);
-    c.renderAll();
+    c.requestRenderAll();
     syncLayers();
     saveHistory();
   };
@@ -426,7 +549,7 @@ export function App() {
       lockScalingX: lock,
       lockScalingY: lock,
     });
-    c.renderAll();
+    c.requestRenderAll();
     setTick((t) => t + 1);
   };
 
@@ -437,10 +560,25 @@ export function App() {
     const c = fabricRef.current;
     if (!c) return;
     c.discardActiveObject();
-    c.renderAll();
+
+    const prevZoom = zoomRef.current;
+    const prevBg = c.backgroundColor;
+    const { width, height } = presetRef.current;
+
+    // Temporarily render at 1:1 logical dimensions for crisp export
+    c.setZoom(1);
+    c.setDimensions({ width, height });
 
     if (format === 'svg') {
+      c.renderAll();
       const svgStr = c.toSVG();
+      c.setZoom(prevZoom);
+      c.setDimensions({
+        width: Math.round(width * prevZoom),
+        height: Math.round(height * prevZoom),
+      });
+      c.requestRenderAll();
+
       const blob = new Blob([svgStr], { type: 'image/svg+xml;charset=utf-8' });
       const url = URL.createObjectURL(blob);
       triggerDownload(url, 'khu-pho-35-logo.svg');
@@ -448,14 +586,12 @@ export function App() {
       return;
     }
 
-    const prevBg = c.backgroundColor;
     if (format === 'png-transparent') {
       c.backgroundColor = '';
-      c.renderAll();
     } else if (format === 'jpeg' && !c.backgroundColor) {
       c.backgroundColor = '#FFFFFF';
-      c.renderAll();
     }
+    c.renderAll();
 
     const dataUrl = c.toDataURL({
       format: format === 'jpeg' ? 'jpeg' : 'png',
@@ -463,10 +599,14 @@ export function App() {
       quality: 0.96,
     });
 
-    if (format === 'png-transparent' || (format === 'jpeg' && !prevBg)) {
-      c.backgroundColor = prevBg;
-      c.renderAll();
-    }
+    // Restore display zoom & background
+    c.backgroundColor = prevBg;
+    c.setZoom(prevZoom);
+    c.setDimensions({
+      width: Math.round(width * prevZoom),
+      height: Math.round(height * prevZoom),
+    });
+    c.requestRenderAll();
 
     const ext = format === 'jpeg' ? 'jpg' : 'png';
     triggerDownload(dataUrl, `khu-pho-35-logo.${ext}`);
@@ -487,7 +627,7 @@ export function App() {
         preset={preset}
         onSelectPreset={handleSelectPreset}
         zoom={zoom}
-        onZoomChange={setZoom}
+        onZoomChange={handleZoomChange}
         onFitZoom={() => fitZoom()}
         canUndo={canUndo}
         canRedo={canRedo}
@@ -502,10 +642,16 @@ export function App() {
           activeTab={activeTab}
           onTabChange={setActiveTab}
           onLoadTemplate={(tpl) => void handleLoadTemplate(tpl)}
-          onAddText={handleAddText}
+          onAddText={(txt, opts) => void handleAddText(txt, opts)}
+          onApplyOrAddFont={(font) => void handleApplyOrAddFont(font)}
           onAddShape={(shape) => {
             if (fabricRef.current) {
-              addBasicShape(fabricRef.current, shape);
+              addBasicShape(
+                fabricRef.current,
+                presetRef.current.width,
+                presetRef.current.height,
+                shape
+              );
               syncLayers();
               saveHistory();
             }
@@ -523,14 +669,14 @@ export function App() {
           selectedObject={selectedObject}
           onSelectLayer={(obj) => {
             fabricRef.current?.setActiveObject(obj);
-            fabricRef.current?.renderAll();
+            fabricRef.current?.requestRenderAll();
             setSelectedObject(obj);
           }}
           onMoveLayer={(obj, dir) => {
             if (!fabricRef.current) return;
             if (dir === 'up') fabricRef.current.bringObjectForward(obj);
             else fabricRef.current.sendObjectBackwards(obj);
-            fabricRef.current.renderAll();
+            fabricRef.current.requestRenderAll();
             syncLayers();
             saveHistory();
           }}
@@ -538,7 +684,7 @@ export function App() {
             if (!fabricRef.current) return;
             fabricRef.current.remove(obj);
             fabricRef.current.discardActiveObject();
-            fabricRef.current.renderAll();
+            fabricRef.current.requestRenderAll();
             setSelectedObject(null);
             syncLayers();
             saveHistory();
@@ -546,9 +692,10 @@ export function App() {
           onToggleLayerVisibility={(obj) => {
             if (!fabricRef.current) return;
             obj.set('visible', !obj.visible);
-            fabricRef.current.renderAll();
+            fabricRef.current.requestRenderAll();
             syncLayers();
           }}
+          loadingFont={loadingFont}
         />
 
         {/* Center Canvas Workspace */}
@@ -562,32 +709,24 @@ export function App() {
           }}
         >
           <div
-            className="shadow-2xl ring-1 ring-slate-700/60 transition-transform duration-150 origin-center"
+            className="shadow-2xl ring-1 ring-slate-700/60 shrink-0"
             style={{
-              width: preset.width * zoom,
-              height: preset.height * zoom,
+              width: Math.round(preset.width * zoom),
+              height: Math.round(preset.height * zoom),
               backgroundImage:
                 bgColor === 'transparent'
                   ? 'repeating-conic-gradient(#334155 0% 25%, #1e293b 0% 50%) 50% / 20px 20px'
                   : undefined,
             }}
           >
-            <div
-              style={{
-                width: preset.width,
-                height: preset.height,
-                transform: `scale(${zoom})`,
-                transformOrigin: 'top left',
-              }}
-            >
-              <canvas ref={canvasElRef} />
-            </div>
+            <canvas ref={canvasElRef} />
           </div>
         </main>
 
         <RightInspector
           selectedObject={selectedObject}
-          onUpdateProp={handleUpdateProp}
+          onUpdateProp={(k, v) => void handleUpdateProp(k, v)}
+          onChangeFontFamily={(font) => void handleChangeFontFamily(font)}
           onApplyShadow={handleApplyShadow}
           onApplyImageFilter={handleApplyImageFilter}
           onDuplicate={() => void handleDuplicate()}
@@ -595,6 +734,7 @@ export function App() {
           onCenter={handleCenter}
           onReorder={handleReorder}
           onToggleLock={handleToggleLock}
+          loadingFont={loadingFont}
           tick={tick}
         />
       </div>

@@ -23,18 +23,21 @@ export function createStarPoints(spikes = 5, outerRadius = 60, innerRadius = 26)
   return points;
 }
 
-export function loadKhuPho35StackedLogo(canvas: Canvas) {
+export function loadKhuPho35StackedLogo(
+  canvas: Canvas,
+  logicalWidth: number,
+  logicalHeight: number
+) {
   canvas.clear();
   canvas.backgroundColor = '#FFFFFF';
 
-  const cx = canvas.getWidth() / 2;
-  const cy = canvas.getHeight() / 2;
-  const scale = Math.min(canvas.getWidth(), canvas.getHeight()) / 1080;
+  const cx = logicalWidth / 2;
+  const cy = logicalHeight / 2;
+  const scale = Math.min(logicalWidth, logicalHeight) / 1080;
 
-  // Symbol center in 1080x1080
   const symCenterX = cx;
   const symCenterY = cy - 120 * scale;
-  const symScale = 2.45 * scale; // 256 * 2.45 ~= 627px diameter circle
+  const symScale = 2.45 * scale;
 
   // 1. Deep Civic Teal Circle
   const circle = new Circle({
@@ -112,16 +115,20 @@ export function loadKhuPho35StackedLogo(canvas: Canvas) {
   subText.set('name' as keyof FabricObject, 'Chữ: Phường Bình Trị Đông');
 
   canvas.add(circle, dove, rice, sun, titleText, subText);
-  canvas.renderAll();
+  canvas.requestRenderAll();
 }
 
-export function loadKhuPho35HorizontalLogo(canvas: Canvas) {
+export function loadKhuPho35HorizontalLogo(
+  canvas: Canvas,
+  logicalWidth: number,
+  logicalHeight: number
+) {
   canvas.clear();
   canvas.backgroundColor = '#FFFFFF';
 
-  const cx = canvas.getWidth() / 2;
-  const cy = canvas.getHeight() / 2;
-  const scale = Math.min(canvas.getWidth() / 1200, canvas.getHeight() / 630);
+  const cx = logicalWidth / 2;
+  const cy = logicalHeight / 2;
+  const scale = Math.min(logicalWidth / 1200, logicalHeight / 630);
   const symScale = 1.65 * scale;
   const symCenterX = cx - 260 * scale;
   const symCenterY = cy;
@@ -194,16 +201,20 @@ export function loadKhuPho35HorizontalLogo(canvas: Canvas) {
   subText.set('name' as keyof FabricObject, 'Chữ: Phường Bình Trị Đông');
 
   canvas.add(circle, dove, rice, sun, titleText, subText);
-  canvas.renderAll();
+  canvas.requestRenderAll();
 }
 
-export function loadKhuPho35AvatarOnly(canvas: Canvas) {
+export function loadKhuPho35AvatarOnly(
+  canvas: Canvas,
+  logicalWidth: number,
+  logicalHeight: number
+) {
   canvas.clear();
-  canvas.backgroundColor = 'transparent';
+  canvas.backgroundColor = '';
 
-  const cx = canvas.getWidth() / 2;
-  const cy = canvas.getHeight() / 2;
-  const minDim = Math.min(canvas.getWidth(), canvas.getHeight());
+  const cx = logicalWidth / 2;
+  const cy = logicalHeight / 2;
+  const minDim = Math.min(logicalWidth, logicalHeight);
   const symScale = (minDim * 0.92) / 208;
 
   const circle = new Circle({
@@ -249,15 +260,17 @@ export function loadKhuPho35AvatarOnly(canvas: Canvas) {
   sun.set('name' as keyof FabricObject, 'Mặt trời vàng');
 
   canvas.add(circle, dove, rice, sun);
-  canvas.renderAll();
+  canvas.requestRenderAll();
 }
 
 export function addBasicShape(
   canvas: Canvas,
+  logicalWidth: number,
+  logicalHeight: number,
   type: 'circle' | 'rect' | 'rounded' | 'triangle' | 'star' | 'line' | 'dove' | 'rice'
 ) {
-  const cx = canvas.getWidth() / 2;
-  const cy = canvas.getHeight() / 2;
+  const cx = logicalWidth / 2;
+  const cy = logicalHeight / 2;
   let obj: FabricObject;
 
   switch (type) {
@@ -329,5 +342,5 @@ export function addBasicShape(
 
   canvas.add(obj);
   canvas.setActiveObject(obj);
-  canvas.renderAll();
+  canvas.requestRenderAll();
 }

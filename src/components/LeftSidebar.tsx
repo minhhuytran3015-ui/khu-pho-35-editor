@@ -11,9 +11,11 @@ import {
   Trash2,
   ArrowUp,
   ArrowDown,
+  Search,
+  Check,
 } from 'lucide-react';
-import { BRAND_SWATCHES, FONT_FAMILIES } from '../constants/editorData';
-import { FabricObject } from 'fabric';
+import { BRAND_SWATCHES, FONT_CATEGORIES, FONT_FAMILIES } from '../constants/editorData';
+import { FabricObject, IText } from 'fabric';
 
 export type SidebarTab = 'templates' | 'text' | 'elements' | 'upload' | 'draw' | 'background' | 'layers';
 
@@ -22,6 +24,7 @@ interface LeftSidebarProps {
   onTabChange: (tab: SidebarTab) => void;
   onLoadTemplate: (tpl: 'stacked' | 'horizontal' | 'avatar' | 'original-jpg') => void;
   onAddText: (text: string, opts?: { fontSize?: number; fontWeight?: string; fontFamily?: string; fill?: string }) => void;
+  onApplyOrAddFont: (fontFamily: string) => void;
   onAddShape: (shape: 'circle' | 'rect' | 'rounded' | 'triangle' | 'star' | 'line' | 'dove' | 'rice') => void;
   onUploadImage: (file: File) => void;
   isDrawing: boolean;
@@ -38,6 +41,7 @@ interface LeftSidebarProps {
   onMoveLayer: (obj: FabricObject, dir: 'up' | 'down') => void;
   onDeleteLayer: (obj: FabricObject) => void;
   onToggleLayerVisibility: (obj: FabricObject) => void;
+  loadingFont: string | null;
 }
 
 const TABS: { id: SidebarTab; label: string; icon: React.FC<{ className?: string }> }[] = [
@@ -55,6 +59,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
   onTabChange,
   onLoadTemplate,
   onAddText,
+  onApplyOrAddFont,
   onAddShape,
   onUploadImage,
   isDrawing,
@@ -71,8 +76,23 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
   onMoveLayer,
   onDeleteLayer,
   onToggleLayerVisibility,
+  loadingFont,
 }) => {
   const [fontFilter, setFontFilter] = useState<string>('Tất cả');
+  const [fontSearch, setFontSearch] = useState<string>('');
+
+  const isTextSelected =
+    selectedObject instanceof IText || selectedObject?.type === 'i-text';
+  const currentFont = isTextSelected ? (selectedObject as IText).fontFamily : null;
+
+  const filteredFonts = FONT_FAMILIES.filter((f) => {
+    const matchCat = fontFilter === 'Tất cả' || f.category === fontFilter;
+    const matchQuery =
+      !fontSearch.trim() ||
+      f.label.toLowerCase().includes(fontSearch.trim().toLowerCase()) ||
+      f.category.toLowerCase().includes(fontSearch.trim().toLowerCase());
+    return matchCat && matchQuery;
+  });
 
   const handleTabClick = (id: SidebarTab) => {
     onTabChange(id);
@@ -106,7 +126,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
       </nav>
 
       {/* Drawer Content */}
-      <div className="w-72 bg-slate-900/95 border-r border-slate-800 p-4 overflow-y-auto">
+      <div className="w-72 bg-slate-900/95 border-r border-slate-800 p-4 overflow-y-auto flex flex-col">
         {activeTab === 'templates' && (
           <div className="space-y-3">
             <h2 className="text-xs font-bold uppercase tracking-wider text-slate-400">
@@ -157,16 +177,16 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
         )}
 
         {activeTab === 'text' && (
-          <div className="space-y-4">
+          <div className="flex flex-col flex-1 min-h-0 space-y-3">
             <h2 className="text-xs font-bold uppercase tracking-wider text-slate-400">
               Thêm Văn Bản
             </h2>
-            <div className="space-y-2">
+            <div className="space-y-2 shrink-0">
               <button
                 onClick={() =>
                   onAddText('Khu phố 35', { fontSize: 96, fontWeight: '800', fill: '#0F5C6E' })
                 }
-                className="w-full py-3 px-3 rounded-xl bg-teal-600 hover:bg-teal-500 text-white font-extrabold text-base text-left transition cursor-pointer"
+                className="w-full py-2.5 px-3 rounded-xl bg-teal-600 hover:bg-teal-500 text-white font-extrabold text-sm text-left transition cursor-pointer"
               >
                 + Thêm Tiêu đề lớn
               </button>
@@ -178,7 +198,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                     fill: '#3B4D56',
                   })
                 }
-                className="w-full py-2.5 px-3 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-100 font-bold text-sm text-left border border-slate-700 transition cursor-pointer"
+                className="w-full py-2 px-3 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-100 font-bold text-xs text-left border border-slate-700 transition cursor-pointer"
               >
                 + Thêm Tiêu đề phụ
               </button>
@@ -196,12 +216,37 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
               </button>
             </div>
 
-            <div className="pt-2 border-t border-slate-800">
-              <div className="flex items-center justify-between mb-2">
-                <span className="text-xs font-semibold text-slate-300">Kho Font chữ tiếng Việt</span>
+            <div className="pt-2 border-t border-slate-800 flex flex-col flex-1 min-h-0">
+              <div className="flex items-center justify-between mb-1.5">
+                <span className="text-xs font-semibold text-slate-200">
+                  Kho {FONT_FAMILIES.length} Font tiếng Việt
+                </span>
               </div>
-              <div className="flex flex-wrap gap-1 mb-2.5">
-                {['Tất cả', 'Hiện đại', 'Trang trọng', 'Mạnh mẽ', 'Nghệ thuật'].map((cat) => (
+
+              {isTextSelected ? (
+                <div className="mb-2 px-2.5 py-1.5 rounded-lg bg-teal-500/15 border border-teal-500/30 text-[11px] text-teal-300">
+                  Đang chọn chữ — bấm font bất kỳ để đổi ngay!
+                </div>
+              ) : (
+                <div className="mb-2 px-2.5 py-1.5 rounded-lg bg-slate-800/80 border border-slate-700/60 text-[11px] text-slate-400">
+                  Chọn chữ trên khung để đổi font, hoặc bấm để thêm chữ mới.
+                </div>
+              )}
+
+              {/* Search fonts */}
+              <div className="relative mb-2">
+                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={fontSearch}
+                  onChange={(e) => setFontSearch(e.target.value)}
+                  placeholder="Tìm kiếm font chữ..."
+                  className="w-full bg-slate-800 border border-slate-700 rounded-lg pl-8 pr-2.5 py-1.5 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-teal-500 select-text"
+                />
+              </div>
+
+              <div className="flex flex-wrap gap-1 mb-2">
+                {FONT_CATEGORIES.map((cat) => (
                   <button
                     key={cat}
                     onClick={() => setFontFilter(cat)}
@@ -215,27 +260,37 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                   </button>
                 ))}
               </div>
-              <div className="space-y-1.5 max-h-[340px] overflow-y-auto pr-1">
-                {FONT_FAMILIES.filter(
-                  (f) => fontFilter === 'Tất cả' || f.category === fontFilter
-                ).map((f) => (
-                  <button
-                    key={f.value}
-                    onClick={() =>
-                      onAddText('Khu phố 35', {
-                        fontFamily: f.value,
-                        fontSize: 72,
-                        fontWeight: '700',
-                        fill: '#0F5C6E',
-                      })
-                    }
-                    style={{ fontFamily: f.value }}
-                    className="w-full px-3 py-2 rounded-lg bg-slate-800/60 hover:bg-slate-800 border border-slate-800 hover:border-teal-500/40 text-left flex items-center justify-between transition cursor-pointer"
-                  >
-                    <span className="text-sm text-white truncate">{f.label}</span>
-                    <span className="text-[10px] text-slate-400 font-sans">{f.category}</span>
-                  </button>
-                ))}
+
+              <div className="space-y-1.5 overflow-y-auto pr-1 flex-1">
+                {filteredFonts.map((f) => {
+                  const isActive = currentFont === f.value;
+                  const isLoading = loadingFont === f.value;
+                  return (
+                    <button
+                      key={f.value}
+                      onClick={() => onApplyOrAddFont(f.value)}
+                      style={{ fontFamily: `"${f.value}", sans-serif` }}
+                      className={`w-full px-3 py-2 rounded-lg border text-left flex items-center justify-between gap-2 transition cursor-pointer ${
+                        isActive
+                          ? 'bg-teal-600/25 border-teal-500 text-white'
+                          : 'bg-slate-800/60 hover:bg-slate-800 border-slate-800 hover:border-teal-500/40 text-slate-100'
+                      }`}
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="text-sm leading-snug truncate">{f.label}</div>
+                        <div className="text-[10px] text-slate-400 font-sans">
+                          {isLoading ? 'Đang tải font...' : f.category}
+                        </div>
+                      </div>
+                      {isActive && <Check className="w-4 h-4 text-teal-400 shrink-0" />}
+                    </button>
+                  );
+                })}
+                {filteredFonts.length === 0 && (
+                  <p className="text-xs text-slate-500 text-center py-4">
+                    Không tìm thấy font phù hợp.
+                  </p>
+                )}
               </div>
             </div>
           </div>

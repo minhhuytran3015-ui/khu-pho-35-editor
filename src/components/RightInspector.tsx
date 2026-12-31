@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
   AlignCenterHorizontal,
   AlignCenterVertical,
@@ -15,13 +15,17 @@ import {
   ArrowUpToLine,
   ArrowDownToLine,
   Sliders,
+  ChevronDown,
+  Search,
+  Check,
 } from 'lucide-react';
 import { FabricObject, IText, FabricImage } from 'fabric';
-import { BRAND_SWATCHES, FONT_FAMILIES } from '../constants/editorData';
+import { BRAND_SWATCHES, FONT_CATEGORIES, FONT_FAMILIES } from '../constants/editorData';
 
 interface RightInspectorProps {
   selectedObject: FabricObject | null;
   onUpdateProp: (key: string, value: unknown) => void;
+  onChangeFontFamily: (fontFamily: string) => void;
   onApplyShadow: (enabled: boolean, color?: string, blur?: number) => void;
   onApplyImageFilter: (type: 'brightness' | 'contrast' | 'saturation' | 'grayscale' | 'blur', val: number | boolean) => void;
   onDuplicate: () => void;
@@ -29,12 +33,14 @@ interface RightInspectorProps {
   onCenter: (axis: 'h' | 'v') => void;
   onReorder: (dir: 'front' | 'back') => void;
   onToggleLock: () => void;
+  loadingFont: string | null;
   tick: number;
 }
 
 export const RightInspector: React.FC<RightInspectorProps> = ({
   selectedObject,
   onUpdateProp,
+  onChangeFontFamily,
   onApplyShadow,
   onApplyImageFilter,
   onDuplicate,
@@ -42,10 +48,15 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
   onCenter,
   onReorder,
   onToggleLock,
+  loadingFont,
 }) => {
+  const [fontPickerOpen, setFontPickerOpen] = useState(false);
+  const [fontSearch, setFontSearch] = useState('');
+  const [fontCat, setFontCat] = useState('Tất cả');
+
   if (!selectedObject) {
     return (
-      <aside className="w-72 bg-slate-900 border-l border-slate-800 p-5 flex flex-col items-center justify-center text-center shrink-0">
+      <aside className="w-76 bg-slate-900 border-l border-slate-800 p-5 flex flex-col items-center justify-center text-center shrink-0">
         <Sliders className="w-9 h-9 text-slate-600 mb-3" />
         <h3 className="text-sm font-semibold text-slate-300">Chưa chọn đối tượng</h3>
         <p className="text-xs text-slate-500 mt-1.5 leading-relaxed">
@@ -63,8 +74,23 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
   const isLocked = Boolean(selectedObject.lockMovementX);
   const hasShadow = Boolean(selectedObject.shadow);
 
+  const currentFontFamily = textObj?.fontFamily || 'Be Vietnam Pro';
+  const currentFontMeta = FONT_FAMILIES.find((f) => f.value === currentFontFamily);
+  const isBold =
+    textObj &&
+    (textObj.fontWeight === 'bold' ||
+      Number(textObj.fontWeight) >= 700);
+
+  const filteredFonts = FONT_FAMILIES.filter((f) => {
+    const matchCat = fontCat === 'Tất cả' || f.category === fontCat;
+    const matchQuery =
+      !fontSearch.trim() ||
+      f.label.toLowerCase().includes(fontSearch.trim().toLowerCase());
+    return matchCat && matchQuery;
+  });
+
   return (
-    <aside className="w-72 bg-slate-900 border-l border-slate-800 p-4 overflow-y-auto shrink-0 space-y-5">
+    <aside className="w-76 bg-slate-900 border-l border-slate-800 p-4 overflow-y-auto shrink-0 space-y-5">
       {/* Quick Actions Bar */}
       <div>
         <div className="flex items-center justify-between mb-2">
@@ -138,27 +164,96 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
         <div className="space-y-4 pt-3 border-t border-slate-800">
           <div>
             <label className="text-xs font-medium text-slate-300 block mb-1.5">Nội dung chữ</label>
-            <input
-              type="text"
+            <textarea
+              rows={2}
               value={textObj.text || ''}
               onChange={(e) => onUpdateProp('text', e.target.value)}
-              className="w-full bg-slate-800 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-teal-500"
+              className="w-full bg-slate-800 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-teal-500 resize-none select-text"
             />
           </div>
 
-          <div>
-            <label className="text-xs font-medium text-slate-300 block mb-1.5">Font chữ</label>
-            <select
-              value={textObj.fontFamily || 'Be Vietnam Pro'}
-              onChange={(e) => onUpdateProp('fontFamily', e.target.value)}
-              className="w-full bg-slate-800 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-teal-500 cursor-pointer"
+          {/* Visual Canva-like Font Picker */}
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between">
+              <label className="text-xs font-medium text-slate-300">
+                Font chữ ({FONT_FAMILIES.length} font)
+              </label>
+              {loadingFont && (
+                <span className="text-[10px] text-teal-400 animate-pulse">Đang tải...</span>
+              )}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setFontPickerOpen((v) => !v)}
+              className="w-full bg-slate-800 hover:bg-slate-750 border border-slate-700 hover:border-teal-500/60 rounded-lg px-3 py-2 text-left flex items-center justify-between gap-2 cursor-pointer transition"
             >
-              {FONT_FAMILIES.map((f) => (
-                <option key={f.value} value={f.value}>
-                  {f.label} ({f.category})
-                </option>
-              ))}
-            </select>
+              <span
+                style={{ fontFamily: `"${currentFontFamily}", sans-serif` }}
+                className="text-sm text-white truncate"
+              >
+                {currentFontFamily}
+              </span>
+              <ChevronDown
+                className={`w-4 h-4 text-slate-400 shrink-0 transition-transform ${
+                  fontPickerOpen ? 'rotate-180' : ''
+                }`}
+              />
+            </button>
+
+            {fontPickerOpen && (
+              <div className="bg-slate-950 border border-slate-700 rounded-xl p-2 space-y-2 shadow-xl">
+                <div className="relative">
+                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={fontSearch}
+                    onChange={(e) => setFontSearch(e.target.value)}
+                    placeholder="Tìm font..."
+                    className="w-full bg-slate-900 border border-slate-700 rounded-lg pl-8 pr-2 py-1 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-teal-500 select-text"
+                  />
+                </div>
+
+                <div className="flex flex-wrap gap-1">
+                  {FONT_CATEGORIES.map((cat) => (
+                    <button
+                      key={cat}
+                      type="button"
+                      onClick={() => setFontCat(cat)}
+                      className={`px-1.5 py-0.5 rounded text-[10px] font-medium cursor-pointer transition ${
+                        fontCat === cat
+                          ? 'bg-teal-600 text-white'
+                          : 'bg-slate-800 text-slate-400 hover:text-slate-200'
+                      }`}
+                    >
+                      {cat}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="max-h-56 overflow-y-auto space-y-1 pr-0.5">
+                  {filteredFonts.map((f) => {
+                    const active = currentFontFamily === f.value;
+                    return (
+                      <button
+                        key={f.value}
+                        type="button"
+                        onClick={() => onChangeFontFamily(f.value)}
+                        style={{ fontFamily: `"${f.value}", sans-serif` }}
+                        className={`w-full px-2.5 py-1.5 rounded-lg text-left flex items-center justify-between gap-2 transition cursor-pointer ${
+                          active
+                            ? 'bg-teal-600/25 text-teal-300 border border-teal-500/40'
+                            : 'hover:bg-slate-800 text-slate-200'
+                        }`}
+                      >
+                        <span className="text-sm truncate">{f.label}</span>
+                        {active && <Check className="w-3.5 h-3.5 text-teal-400 shrink-0" />}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
           </div>
 
           <div>
@@ -169,20 +264,21 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
             <input
               type="range"
               min={14}
-              max={200}
+              max={220}
               value={Math.round(textObj.fontSize || 40)}
               onChange={(e) => onUpdateProp('fontSize', Number(e.target.value))}
               className="w-full accent-teal-500"
             />
           </div>
 
+          {/* Font style & alignment */}
           <div className="flex items-center gap-1.5">
             <button
-              onClick={() =>
-                onUpdateProp('fontWeight', textObj.fontWeight === 'bold' || textObj.fontWeight === '700' || textObj.fontWeight === '800' ? 'normal' : '800')
-              }
-              className={`flex-1 py-1.5 rounded-lg border flex justify-center cursor-pointer ${
-                textObj.fontWeight === 'bold' || textObj.fontWeight === '700' || textObj.fontWeight === '800'
+              disabled={currentFontMeta?.singleWeight}
+              title={currentFontMeta?.singleWeight ? 'Font này chỉ có 1 độ đậm' : 'In đậm'}
+              onClick={() => onUpdateProp('fontWeight', isBold ? '400' : '800')}
+              className={`flex-1 py-1.5 rounded-lg border flex justify-center cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
+                isBold && !currentFontMeta?.singleWeight
                   ? 'bg-teal-600 border-teal-500 text-white'
                   : 'bg-slate-800 border-slate-700 text-slate-300'
               }`}
@@ -193,6 +289,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
               onClick={() =>
                 onUpdateProp('fontStyle', textObj.fontStyle === 'italic' ? 'normal' : 'italic')
               }
+              title="In nghiêng"
               className={`flex-1 py-1.5 rounded-lg border flex justify-center cursor-pointer ${
                 textObj.fontStyle === 'italic'
                   ? 'bg-teal-600 border-teal-500 text-white'
@@ -203,6 +300,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
             </button>
             <button
               onClick={() => onUpdateProp('underline', !textObj.underline)}
+              title="Gạch chân"
               className={`flex-1 py-1.5 rounded-lg border flex justify-center cursor-pointer ${
                 textObj.underline
                   ? 'bg-teal-600 border-teal-500 text-white'
@@ -213,6 +311,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
             </button>
             <button
               onClick={() => onUpdateProp('textAlign', 'left')}
+              title="Căn trái"
               className={`p-1.5 rounded-lg border cursor-pointer ${
                 textObj.textAlign === 'left'
                   ? 'bg-teal-600 border-teal-500 text-white'
@@ -223,6 +322,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
             </button>
             <button
               onClick={() => onUpdateProp('textAlign', 'center')}
+              title="Căn giữa"
               className={`p-1.5 rounded-lg border cursor-pointer ${
                 textObj.textAlign === 'center'
                   ? 'bg-teal-600 border-teal-500 text-white'
@@ -233,6 +333,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
             </button>
             <button
               onClick={() => onUpdateProp('textAlign', 'right')}
+              title="Căn phải"
               className={`p-1.5 rounded-lg border cursor-pointer ${
                 textObj.textAlign === 'right'
                   ? 'bg-teal-600 border-teal-500 text-white'
@@ -255,6 +356,22 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
               step={10}
               value={textObj.charSpacing || 0}
               onChange={(e) => onUpdateProp('charSpacing', Number(e.target.value))}
+              className="w-full accent-teal-500"
+            />
+          </div>
+
+          <div>
+            <div className="flex justify-between text-xs text-slate-300 mb-1">
+              <span>Giãn dòng</span>
+              <span className="font-mono">{(textObj.lineHeight || 1.16).toFixed(2)}</span>
+            </div>
+            <input
+              type="range"
+              min={0.8}
+              max={2.2}
+              step={0.05}
+              value={textObj.lineHeight || 1.16}
+              onChange={(e) => onUpdateProp('lineHeight', Number(e.target.value))}
               className="w-full accent-teal-500"
             />
           </div>
@@ -370,8 +487,24 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
         </div>
       )}
 
-      {/* OPACITY & SHADOW */}
+      {/* ROTATION, OPACITY & SHADOW */}
       <div className="space-y-3 pt-3 border-t border-slate-800">
+        <div>
+          <div className="flex justify-between text-xs text-slate-300 mb-1">
+            <span>Góc xoay</span>
+            <span className="font-mono">{Math.round(selectedObject.angle || 0)}°</span>
+          </div>
+          <input
+            type="range"
+            min={-180}
+            max={180}
+            step={1}
+            value={Math.round(selectedObject.angle || 0)}
+            onChange={(e) => onUpdateProp('angle', Number(e.target.value))}
+            className="w-full accent-teal-500"
+          />
+        </div>
+
         <div>
           <div className="flex justify-between text-xs text-slate-300 mb-1">
             <span>Độ mờ (Opacity)</span>
